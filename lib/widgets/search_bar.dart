@@ -24,7 +24,10 @@ class CitySearchBar extends StatelessWidget {
         const SizedBox(width: 8),
         ElevatedButton(
           onPressed: onSearch,
-          child: const Icon(Icons.search),
+          child: Icon(
+            Icons.search,
+            color: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
+          ),
         ),
       ],
     );

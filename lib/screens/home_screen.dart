@@ -1,4 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+
+import '../services/location_service.dart';
+
+import 'package:provider/provider.dart';
+import '../providers/theme_provider.dart';
 
 import '../models/weather.dart';
 import '../models/forecast.dart';
@@ -13,7 +19,9 @@ import '../widgets/monthly_forecast_widget.dart';
 
 /// Home screen with search bar, current weather card, forecasts, and AI summary card.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final Position? initialPosition;
+
+  const HomeScreen({super.key, this.initialPosition});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -23,6 +31,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final _controller = TextEditingController();
   final _weatherService = WeatherService();
   final _nlpService = NlpService();
+  String? _cityName;
+  Position? _lastPosition;
 
   Weather? _weather;
   ForecastData? _forecastData;
@@ -38,6 +48,64 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialPosition != null) {
+      _loadWeatherByPosition(widget.initialPosition!);
+    }
+  }
+
+  /// Load weather and forecast using a `Position` (lat,lon).
+  Future<void> _loadWeatherByPosition(Position position) async {
+    final lat = position.latitude;
+    final lon = position.longitude;
+    final query = '\$lat,\$lon';
+
+    setState(() {
+      _isLoadingWeather = true;
+      _isLoadingForecast = true;
+      _weatherError = null;
+      _forecastError = null;
+      _summary = null;
+      _weather = null;
+      _forecastData = null;
+      _cityName = null;
+    });
+
+    try {
+      final city = await LocationService.getCityFromCoordinates(lat, lon);
+      setState(() => _cityName = city);
+
+    setState(() => _lastPosition = position);
+
+      final weather = await _weatherService.fetchCurrentWeather(query);
+      setState(() {
+        _weather = weather;
+        _isLoadingWeather = false;
+      });
+
+      try {
+        final forecast = await _weatherService.fetchForecast(query);
+        setState(() {
+          _forecastData = forecast;
+          _isLoadingForecast = false;
+        });
+      } catch (e) {
+        setState(() {
+          _forecastError = e.toString();
+          _isLoadingForecast = false;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _weatherError = e.toString();
+        _isLoadingWeather = false;
+        _isLoadingForecast = false;
+      });
+    }
   }
 
   Future<void> _search() async {
@@ -59,6 +127,11 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       // Fetch current weather
       final weather = await _weatherService.fetchCurrentWeather(query);
+      // Update displayed city when searching by name
+      setState(() {
+        _cityName = weather.city;
+        _lastPosition = null;
+      });
       setState(() {
         _weather = weather;
         _isLoadingWeather = false;
@@ -114,13 +187,39 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Weather + AI Summary')),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        title: const Text('Dimlit Weather'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8.0),
+            child: Consumer<ThemeProvider>(
+              builder: (context, themeProvider, _) {
+                return IconButton(
+                  icon: Icon(themeProvider.isDarkMode ? Icons.light_mode : Icons.dark_mode),
+                  onPressed: () => themeProvider.toggleTheme(),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
           children: [
             CitySearchBar(controller: _controller, onSearch: _search),
             const SizedBox(height: 16),
+            if (_cityName != null || _lastPosition != null) ...[
+              Text(
+                'Location: ${_cityName ?? 'Unknown'}${_lastPosition != null ? ' — ${_lastPosition!.latitude.toStringAsFixed(4)}, ${_lastPosition!.longitude.toStringAsFixed(4)}' : ''}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_isLoadingWeather) const LinearProgressIndicator(),
             if (_weatherError != null) ...[
               Text('Error: $_weatherError', style: const TextStyle(color: Colors.red)),
@@ -179,6 +278,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
